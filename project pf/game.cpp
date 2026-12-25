@@ -325,3 +325,257 @@ int main(int argc, char* argv[]) {
 
     return 0;
 }
+
+
+
+//EDIT  BY MUHAMMAD RAYAAN KHAN
+//Rush Hour – Project Setup & Board Generation
+
+// ============================================================
+//  game.cpp  –  Rush Hour Game
+//  Department of Computing
+//
+//  HOW TO BUILD AND RUN:
+//    1. bash install-libraries.sh   (only needed once)
+//    2. make
+//    3. ./game
+//
+//  This is the main file you will edit to build your game.
+//  The original starter-code callback structure is retained.
+// ============================================================
+
+// ============================================================
+// RUSH HOUR - Programming Fundamentals Project
+// Student Name: MUHAMMAD RAYAAN KHAN
+// Student ID: 260201099
+// Section: CS-07-B
+// Institute of Space Technology, Islamabad
+// ============================================================
+
+#include "util.h"
+#include <iostream>
+#include <string>
+#include <fstream>
+#include <cstdlib>
+#include <ctime>
+#include <cmath>
+
+using namespace std;
+
+// -------------------- Window and board --------------------
+const int WINDOW_W = 1020;
+const int WINDOW_H = 840;
+const int ROWS = 20;
+const int COLS = 20;
+const int CELL = 32;
+const int BOARD_X = 190;
+const int BOARD_Y = 75;
+const int MAX_PASSENGERS = 5;
+const int MAX_CARS = 12;
+const int GAME_SECONDS = 180;
+
+int** board = NULL; // 0 = road, 1 = building, 2 = tree/box obstacle
+
+// -------------------- Game state --------------------
+int gameState = 0; // 0 menu, 1 enter name, 2 playing, 3 game over, 4 leaderboard
+int taxiRow = 0, taxiCol = 0;
+int taxiType = 1; // 1 yellow, 2 red
+int taxiSpeed = 1;
+int score = 0;
+int deliveries = 0;
+int secondsLeft = GAME_SECONDS;
+int timerTicks = 0;
+int moveCounter = 0;
+bool passengerOnBoard = false;
+int activePassenger = -1;
+int destinationRow = -1, destinationCol = -1;
+string playerName = "";
+string nameInput = "";
+
+// -------------------- Passengers and traffic --------------------
+struct Passenger {
+    int row;
+    int col;
+    bool active;
+};
+
+struct TrafficCar {
+    int row;
+    int col;
+    int direction; // 0 up, 1 right, 2 down, 3 left
+    int color;
+};
+
+Passenger passengers[MAX_PASSENGERS];
+TrafficCar traffic[MAX_CARS];
+int passengerCount = 3;
+int carCount = 4;
+
+// -------------------- Leaderboard --------------------
+string highNames[5];
+int highScores[5];
+int highCount = 0;
+
+// ============================================================
+//  SetCanvasSize
+//
+//  Sets up the coordinate system for the game window.
+//  After this call, positions go from (0,0) at the
+//  bottom-left to (width-1, height-1) at the top-right.
+//
+//  IMPORTANT: This is the instructor's original function.
+//  It has NOT been changed.
+// ============================================================
+void SetCanvasSize(int width, int height) {
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, width, 0, height, -1, 1);  // map pixels to screen coordinates
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+}
+
+
+// -------------------- Basic drawing helpers --------------------
+void setColor(float r, float g, float b) {
+    glColor3f(r, g, b);
+}
+
+void drawRect(float x, float y, float w, float h,
+              float r, float g, float b) {
+    setColor(r, g, b);
+    glBegin(GL_QUADS);
+    glVertex2f(x, y);
+    glVertex2f(x + w, y);
+    glVertex2f(x + w, y + h);
+    glVertex2f(x, y + h);
+    glEnd();
+}
+
+void drawText(float x, float y, const string& text,
+              float r = 1.0f, float g = 1.0f, float b = 1.0f) {
+    setColor(r, g, b);
+    glRasterPos2f(x, y);
+    for (size_t i = 0; i < text.length(); i++)
+        glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, text[i]);
+}
+
+void drawCell(int row, int col, float r, float g, float b) {
+    float x = BOARD_X + col * CELL;
+    float y = BOARD_Y + (ROWS - 1 - row) * CELL;
+    drawRect(x, y, CELL - 1, CELL - 1, r, g, b);
+}
+
+bool insideBoard(int row, int col) {
+    return row >= 0 && row < ROWS && col >= 0 && col < COLS;
+}
+
+bool protectedRoad(int row, int col) {
+    return row == 0 || row == ROWS - 1 ||
+           col == 0 || col == COLS - 1 ||
+           row == ROWS / 2 || col == COLS / 2;
+}
+
+void freeBoard() {
+    if (board != NULL) {
+        for (int i = 0; i < ROWS; i++)
+            delete[] board[i];
+        delete[] board;
+        board = NULL;
+    }
+}
+
+void createBoard() {
+    freeBoard();
+
+    board = new int*[ROWS];
+    for (int r = 0; r < ROWS; r++) {
+        board[r] = new int[COLS];
+        for (int c = 0; c < COLS; c++)
+            board[r][c] = 0;
+    }
+
+    // Protected roads connect every corner.
+    for (int r = 0; r < ROWS; r++) {
+        board[r][0] = 0;
+        board[r][COLS - 1] = 0;
+        board[r][COLS / 2] = 0;
+    }
+    for (int c = 0; c < COLS; c++) {
+        board[0][c] = 0;
+        board[ROWS - 1][c] = 0;
+        board[ROWS / 2][c] = 0;
+    }
+
+    // Exactly 140 buildings (35% of 400 cells).
+    int placed = 0;
+    while (placed < 140) {
+        int r = rand() % ROWS;
+        int c = rand() % COLS;
+        if (!protectedRoad(r, c) && board[r][c] == 0) {
+            board[r][c] = 1;
+            placed++;
+        }
+    }
+
+    // Add a few tree/box obstacles on roads.
+    placed = 0;
+    while (placed < 8) {
+        int r = rand() % ROWS;
+        int c = rand() % COLS;
+        if (board[r][c] == 0 && !protectedRoad(r, c) &&
+            !(r == 0 && c == 0)) {
+            board[r][c] = 2;
+            placed++;
+        }
+    }
+}
+
+bool carAt(int row, int col, int exceptIndex = -1) {
+    for (int i = 0; i < carCount; i++) {
+        if (i != exceptIndex && traffic[i].row == row &&
+            traffic[i].col == col)
+            return true;
+    }
+    return false;
+}
+
+bool passengerAt(int row, int col) {
+    for (int i = 0; i < passengerCount; i++) {
+        if (passengers[i].active && passengers[i].row == row &&
+            passengers[i].col == col)
+            return true;
+    }
+    return false;
+}
+
+void randomRoadPosition(int& row, int& col) {
+    int attempts = 0;
+    do {
+        row = rand() % ROWS;
+        col = rand() % COLS;
+        attempts++;
+    } while ((board[row][col] != 0 || carAt(row, col) ||
+              (row == taxiRow && col == taxiCol) ||
+              passengerAt(row, col)) && attempts < 2000);
+
+    // Protected middle road is a safe fallback.
+    if (attempts >= 2000) {
+        row = ROWS / 2;
+        col = rand() % COLS;
+    }
+}
+
+void createPassengers() {
+    passengerCount = 3 + rand() % 3; // 3 to 5 passengers
+    for (int i = 0; i < MAX_PASSENGERS; i++) {
+        passengers[i].active = false;
+    }
+
+    for (int i = 0; i < passengerCount; i++) {
+        int r, c;
+        randomRoadPosition(r, c);
+        passengers[i].row = r;
+        passengers[i].col = c;
+        passengers[i].active = true;
+    }
+}
