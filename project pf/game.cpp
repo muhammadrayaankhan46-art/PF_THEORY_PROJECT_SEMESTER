@@ -579,3 +579,591 @@ void createPassengers() {
         passengers[i].active = true;
     }
 }
+
+
+
+
+//Traffic System, Taxi Movement, Passenger Delivery, Scoring & Leaderboard Implementation
+
+
+void createTraffic() {
+    carCount = 4;
+    for (int i = 0; i < carCount; i++) {
+        int r, c;
+        randomRoadPosition(r, c);
+        traffic[i].row = r;
+        traffic[i].col = c;
+        traffic[i].direction = rand() % 4;
+        traffic[i].color = i % 4;
+    }
+}
+
+void startGame() {
+    score = 0;
+    deliveries = 0;
+    secondsLeft = GAME_SECONDS;
+    timerTicks = 0;
+    moveCounter = 0;
+    taxiRow = 0;
+    taxiCol = 0;
+    taxiSpeed = (taxiType == 1) ? 1 : 2;
+    passengerOnBoard = false;
+    activePassenger = -1;
+    destinationRow = -1;
+    destinationCol = -1;
+
+    createBoard();
+    createTraffic();
+    createPassengers();
+    gameState = 2;
+}
+
+// -------------------- Leaderboard file handling --------------------
+void loadLeaderboard() {
+    highCount = 0;
+    ifstream inFile("highscores.txt");
+    if (!inFile)
+        return;
+
+    while (highCount < 5 &&
+           inFile >> highNames[highCount] >> highScores[highCount]) {
+        highCount++;
+    }
+    inFile.close();
+}
+
+void saveLeaderboard() {
+    ofstream outFile("highscores.txt");
+    for (int i = 0; i < highCount; i++)
+        outFile << highNames[i] << " " << highScores[i] << endl;
+    outFile.close();
+}
+
+void updateLeaderboard() {
+    loadLeaderboard();
+
+    string safeName = playerName.empty() ? "Player" : playerName;
+    int position = highCount;
+
+    for (int i = 0; i < highCount; i++) {
+        if (score > highScores[i]) {
+            position = i;
+            break;
+        }
+    }
+
+    if (position < 5) {
+        if (highCount < 5)
+            highCount++;
+        for (int i = highCount - 1; i > position; i--) {
+            highScores[i] = highScores[i - 1];
+            highNames[i] = highNames[i - 1];
+        }
+        highScores[position] = score;
+        highNames[position] = safeName;
+        saveLeaderboard();
+    }
+}
+
+// -------------------- Taxi and board drawing --------------------
+void drawTaxi() {
+    float x = BOARD_X + taxiCol * CELL;
+    float y = BOARD_Y + (ROWS - 1 - taxiRow) * CELL;
+
+    if (taxiType == 1)
+        drawRect(x + 5, y + 5, CELL - 11, CELL - 11, 1.0f, 0.78f, 0.05f);
+    else
+        drawRect(x + 5, y + 5, CELL - 11, CELL - 11, 0.90f, 0.08f, 0.08f);
+
+    // Taxi roof and two dark windows.
+    drawRect(x + 10, y + 10, CELL - 21, CELL - 21, 0.12f, 0.15f, 0.18f);
+    drawRect(x + 7, y + 7, 4, 5, 0.05f, 0.05f, 0.05f);
+    drawRect(x + CELL - 11, y + 7, 4, 5, 0.05f, 0.05f, 0.05f);
+}
+
+void drawPassenger(int row, int col) {
+    float x = BOARD_X + col * CELL + CELL / 2;
+    float y = BOARD_Y + (ROWS - 1 - row) * CELL + CELL / 2;
+    setColor(0.95f, 0.65f, 0.20f);
+    glBegin(GL_TRIANGLE_FAN);
+    glVertex2f(x, y + 7);
+    for (int i = 0; i <= 20; i++) {
+        float a = i * 3.14159f / 10.0f;
+        glVertex2f(x + 5 * cos(a), y + 7 + 5 * sin(a));
+    }
+    glEnd();
+    drawRect(x - 2, y - 7, 4, 12, 0.95f, 0.65f, 0.20f);
+}
+
+void drawTrafficCar(int index) {
+    float x = BOARD_X + traffic[index].col * CELL;
+    float y = BOARD_Y + (ROWS - 1 - traffic[index].row) * CELL;
+    float colorsList[4][3] = {
+        {0.20f, 0.65f, 0.95f},
+        {0.65f, 0.35f, 0.85f},
+        {0.20f, 0.75f, 0.45f},
+        {0.90f, 0.45f, 0.18f}
+    };
+    drawRect(x + 5, y + 6, CELL - 11, CELL - 12,
+             colorsList[traffic[index].color][0],
+             colorsList[traffic[index].color][1],
+             colorsList[traffic[index].color][2]);
+    drawRect(x + 10, y + 10, CELL - 21, 7, 0.10f, 0.13f, 0.16f);
+}
+
+void drawBoard() {
+    // Dark background behind the city grid.
+    drawRect(BOARD_X - 5, BOARD_Y - 5, COLS * CELL + 10,
+             ROWS * CELL + 10, 0.05f, 0.07f, 0.10f);
+
+    for (int r = 0; r < ROWS; r++) {
+        for (int c = 0; c < COLS; c++) {
+            if (board[r][c] == 0) {
+                drawCell(r, c, 0.27f, 0.29f, 0.32f); // asphalt road
+                // Small dashed road markings on main roads.
+                if (r == ROWS / 2 || c == COLS / 2)
+                    drawCell(r, c, 0.32f, 0.34f, 0.36f);
+            } else if (board[r][c] == 1) {
+                drawCell(r, c, 0.10f, 0.15f, 0.21f); // building
+                float x = BOARD_X + c * CELL;
+                float y = BOARD_Y + (ROWS - 1 - r) * CELL;
+                drawRect(x + 5, y + 5, CELL - 11, CELL - 11,
+                         0.15f, 0.21f, 0.28f);
+            } else {
+                drawCell(r, c, 0.27f, 0.29f, 0.32f);
+                float x = BOARD_X + c * CELL;
+                float y = BOARD_Y + (ROWS - 1 - r) * CELL;
+                drawRect(x + 9, y + 8, CELL - 19, CELL - 16,
+                         0.35f, 0.55f, 0.25f); // tree/box obstacle
+            }
+        }
+    }
+
+    // Destination is highlighted green after passenger pickup.
+    if (passengerOnBoard && insideBoard(destinationRow, destinationCol))
+        drawCell(destinationRow, destinationCol, 0.10f, 0.75f, 0.25f);
+
+    for (int i = 0; i < passengerCount; i++) {
+        if (passengers[i].active)
+            drawPassenger(passengers[i].row, passengers[i].col);
+    }
+
+    for (int i = 0; i < carCount; i++)
+        drawTrafficCar(i);
+
+    drawTaxi();
+}
+
+// -------------------- Taxi movement and scoring --------------------
+void moveTaxi(int newRow, int newCol) {
+    if (gameState != 2 || !insideBoard(newRow, newCol))
+        return;
+
+    if (board[newRow][newCol] == 1)
+        return; // buildings block the taxi
+
+    if (board[newRow][newCol] == 2) {
+        score -= (taxiType == 1) ? 4 : 2;
+        glutPostRedisplay();
+        return;
+    }
+
+    if (carAt(newRow, newCol)) {
+        score -= (taxiType == 1) ? 2 : 3;
+        glutPostRedisplay();
+        return;
+    }
+
+    // Hitting a waiting passenger gives a penalty.
+    if (passengerAt(newRow, newCol)) {
+        score -= 5;
+        for (int i = 0; i < passengerCount; i++) {
+            if (passengers[i].active && passengers[i].row == newRow &&
+                passengers[i].col == newCol) {
+                passengers[i].active = false;
+                int r, c;
+                randomRoadPosition(r, c);
+                passengers[i].row = r;
+                passengers[i].col = c;
+                passengers[i].active = true;
+                break;
+            }
+        }
+    }
+
+    // Overtake bonus: pass a traffic car in the same row.
+    for (int i = 0; i < carCount; i++) {
+        if (traffic[i].row == taxiRow && newRow == taxiRow &&
+            ((taxiCol < traffic[i].col && newCol > traffic[i].col) ||
+             (taxiCol > traffic[i].col && newCol < traffic[i].col))) {
+            score += 1;
+        }
+    }
+
+    taxiRow = newRow;
+    taxiCol = newCol;
+    glutPostRedisplay();
+}
+
+void handleSpace() {
+    if (gameState != 2)
+        return;
+
+    if (!passengerOnBoard) {
+        for (int i = 0; i < passengerCount; i++) {
+            int distance = abs(taxiRow - passengers[i].row) +
+                           abs(taxiCol - passengers[i].col);
+            if (passengers[i].active && distance == 1) {
+                passengers[i].active = false;
+                activePassenger = i;
+                passengerOnBoard = true;
+
+                do {
+                    randomRoadPosition(destinationRow, destinationCol);
+                } while (destinationRow == passengers[i].row &&
+                         destinationCol == passengers[i].col);
+                break;
+            }
+        }
+    } else if (taxiRow == destinationRow && taxiCol == destinationCol) {
+        score += 10;
+        deliveries++;
+        passengerOnBoard = false;
+        activePassenger = -1;
+        destinationRow = -1;
+        destinationCol = -1;
+
+        int r, c;
+        randomRoadPosition(r, c);
+        passengers[0].row = r;
+        passengers[0].col = c;
+        passengers[0].active = true;
+
+        // Every two deliveries add traffic and increase traffic speed.
+        if (deliveries % 2 == 0 && carCount < MAX_CARS)
+            carCount++;
+    }
+}
+
+// -------------------- Traffic movement --------------------
+void moveTraffic() {
+    const int dr[4] = {-1, 0, 1, 0};
+    const int dc[4] = {0, 1, 0, -1};
+
+    for (int i = 0; i < carCount; i++) {
+        int nextDirection = traffic[i].direction;
+        int nr = traffic[i].row + dr[nextDirection];
+        int nc = traffic[i].col + dc[nextDirection];
+
+        if (!insideBoard(nr, nc) || board[nr][nc] != 0 || carAt(nr, nc, i)) {
+            // Choose a road direction so traffic keeps moving.
+            bool moved = false;
+            int start = rand() % 4;
+            for (int k = 0; k < 4; k++) {
+                int d = (start + k) % 4;
+                nr = traffic[i].row + dr[d];
+                nc = traffic[i].col + dc[d];
+                if (insideBoard(nr, nc) && board[nr][nc] == 0 &&
+                    !carAt(nr, nc, i)) {
+                    traffic[i].direction = d;
+                    moved = true;
+                    break;
+                }
+            }
+            if (!moved) {
+                // Protected roads provide a fallback direction.
+                traffic[i].direction = rand() % 4;
+                continue;
+            }
+        }
+
+        traffic[i].row = nr;
+        traffic[i].col = nc;
+
+        // Taxi and traffic collision.
+        if (traffic[i].row == taxiRow && traffic[i].col == taxiCol) {
+            score -= (taxiType == 1) ? 2 : 3;
+            // Move the traffic car to another road cell.
+            int r, c;
+            randomRoadPosition(r, c);
+            traffic[i].row = r;
+            traffic[i].col = c;
+        }
+    }
+}
+
+// ============================================================
+//  GameDisplay
+//
+//  This function is called automatically every frame to draw
+//  everything on screen. The original glutSwapBuffers() call
+//  is kept at the end, as required by the starter code.
+// ============================================================
+void drawMenu() {
+    drawRect(0, 0, WINDOW_W, WINDOW_H, 0.035f, 0.055f, 0.09f);
+    drawText(355, 735, "RUSH HOUR", 1.0f, 0.82f, 0.12f);
+    drawText(320, 680, "CITY TAXI DRIVER", 0.75f, 0.85f, 0.95f);
+    drawText(300, 585, "Press 1 for YELLOW TAXI", 1.0f, 0.82f, 0.12f);
+    drawText(300, 545, "Press 2 for RED TAXI", 1.0f, 0.25f, 0.25f);
+    drawText(300, 485, "Press L to view TOP 5 leaderboard");
+    drawText(300, 445, "Choose taxi, then press ENTER");
+    drawText(300, 385, "Arrow keys: Drive    SPACE: Pick up / Drop passenger");
+    drawText(300, 345, "Deliver passengers and reach 100 points in 3 minutes");
+    drawText(300, 270, "Yellow taxi is faster than red taxi", 0.95f, 0.95f, 0.95f);
+    drawText(300, 190, "Selected Taxi:", 0.8f, 0.85f, 0.95f);
+    if (taxiType == 1)
+        drawText(430, 190, "YELLOW", 1.0f, 0.82f, 0.12f);
+    else
+        drawText(430, 190, "RED", 1.0f, 0.25f, 0.25f);
+}
+
+void drawNameScreen() {
+    drawRect(0, 0, WINDOW_W, WINDOW_H, 0.035f, 0.055f, 0.09f);
+    drawText(350, 650, "RUSH HOUR", 1.0f, 0.82f, 0.12f);
+    drawText(300, 550, "Enter your player name and press ENTER:");
+    drawText(300, 490, nameInput + "_", 0.3f, 1.0f, 0.5f);
+    drawText(300, 420, "Press BACKSPACE to edit.");
+}
+
+void drawLeaderboard() {
+    drawRect(0, 0, WINDOW_W, WINDOW_H, 0.035f, 0.055f, 0.09f);
+    drawText(360, 720, "TOP 5 LEADERBOARD", 1.0f, 0.82f, 0.12f);
+    loadLeaderboard();
+    if (highCount == 0)
+        drawText(360, 600, "No scores saved yet.");
+    for (int i = 0; i < highCount; i++) {
+        drawText(330, 630 - i * 48,
+                 to_string(i + 1) + ". " + highNames[i] +
+                 "   -   " + to_string(highScores[i]));
+    }
+    drawText(330, 300, "Press ESC to return.");
+}
+
+void drawGameOver() {
+    drawRect(0, 0, WINDOW_W, WINDOW_H, 0.035f, 0.055f, 0.09f);
+    drawText(390, 680, "GAME OVER", 1.0f, 0.3f, 0.25f);
+    drawText(370, 610, "Player: " + playerName);
+    drawText(370, 560, "Final Score: " + to_string(score), 1.0f, 0.82f, 0.12f);
+    if (score >= 100)
+        drawText(370, 500, "YOU WIN! Great driving!", 0.25f, 1.0f, 0.4f);
+    else
+        drawText(370, 500, "Try again to reach 100 points.");
+    drawText(370, 410, "Press R to play again");
+    drawText(370, 370, "Press ESC to exit");
+}
+
+void GameDisplay() {
+    glClearColor(0.035f, 0.055f, 0.09f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    if (gameState == 0) {
+        drawMenu();
+    } else if (gameState == 1) {
+        drawNameScreen();
+    } else if (gameState == 4) {
+        drawLeaderboard();
+    } else if (gameState == 3) {
+        drawGameOver();
+    } else if (gameState == 2) {
+        drawBoard();
+
+        drawText(35, 800, "RUSH HOUR", 1.0f, 0.82f, 0.12f);
+        drawText(35, 765, "Score: " + to_string(score));
+        drawText(35, 730, "Time: " + to_string(secondsLeft) + " sec");
+        drawText(35, 695, "Deliveries: " + to_string(deliveries));
+        drawText(35, 660, "Cars: " + to_string(carCount));
+        drawText(35, 625, passengerOnBoard ? "Passenger: ON BOARD" : "Passenger: WAITING",
+                 0.7f, 1.0f, 0.7f);
+        drawText(35, 590, "SPACE: pickup/drop");
+        drawText(35, 560, "ARROWS: drive");
+    }
+
+    glutSwapBuffers();
+}
+
+// ============================================================
+//  NonPrintableKeys
+//
+//  Called automatically when an arrow key (or similar
+//  non-letter key) is pressed. In this game, arrow keys move
+//  the taxi one cell at a time.
+// ============================================================
+void NonPrintableKeys(int key, int x, int y) {
+    if (gameState != 2)
+        return;
+
+    int nr = taxiRow;
+    int nc = taxiCol;
+
+    if (key == GLUT_KEY_UP) nr--;
+    else if (key == GLUT_KEY_DOWN) nr++;
+    else if (key == GLUT_KEY_LEFT) nc--;
+    else if (key == GLUT_KEY_RIGHT) nc++;
+
+    moveTaxi(nr, nc);
+
+    glutPostRedisplay();
+}
+
+// ============================================================
+//  PrintableKeys
+//
+//  Called automatically when a regular key (a letter, number,
+//  Enter, Escape, etc.) is pressed. This function handles the
+//  taxi menu, player name, Space key, and game controls.
+// ============================================================
+void PrintableKeys(unsigned char key, int x, int y) {
+    if (key == 27) {
+        if (gameState == 4) gameState = 0;
+        else if (gameState == 2) {
+            gameState = 3;
+            updateLeaderboard();
+        } else {
+            freeBoard();
+            exit(0);
+        }
+    }
+
+    if (gameState == 0) {
+        if (key == '1') taxiType = 1;
+        else if (key == '2') taxiType = 2;
+        else if (key == 'l' || key == 'L') gameState = 4;
+        else if (key == 13) {
+            nameInput = "";
+            gameState = 1;
+        }
+    } else if (gameState == 1) {
+        if (key == 13) {
+            playerName = nameInput.empty() ? "Player" : nameInput;
+            startGame();
+        } else if (key == 8) {
+            if (!nameInput.empty())
+                nameInput.erase(nameInput.length() - 1);
+        } else if ((key >= 'a' && key <= 'z') ||
+                   (key >= 'A' && key <= 'Z') ||
+                   (key >= '0' && key <= '9')) {
+            if (nameInput.length() < 12)
+                nameInput += (char)key;
+        }
+    } else if (gameState == 2) {
+        if (key == ' ') handleSpace();
+    } else if (gameState == 3) {
+        if (key == 'r' || key == 'R') {
+            nameInput = "";
+            gameState = 0;
+        }
+    }
+
+    glutPostRedisplay();
+}
+
+// ============================================================
+//  Timer
+//
+//  Called automatically every 100 milliseconds.
+//  It updates the game clock and moves the other traffic cars.
+//
+//  IMPORTANT: Do NOT remove the glutTimerFunc call at the
+//  bottom. It schedules the next Timer call.
+// ============================================================
+void Timer(int unused) {
+    if (gameState == 2) {
+        timerTicks++;
+
+        // One second passes every ten timer callbacks (100 ms each).
+        if (timerTicks % 10 == 0) {
+            secondsLeft--;
+            if (secondsLeft <= 0 || score >= 100) {
+                gameState = 3;
+                updateLeaderboard();
+            }
+        }
+
+        // Traffic gets faster after every two successful deliveries.
+        int trafficDelay = 5;
+        if (deliveries >= 2) trafficDelay = 4;
+        if (deliveries >= 4) trafficDelay = 3;
+        if (deliveries >= 6) trafficDelay = 2;
+
+        if (timerTicks % trafficDelay == 0)
+            moveTraffic();
+    }
+
+    glutTimerFunc(100, Timer, 0);
+    glutPostRedisplay();
+}
+
+// ============================================================
+//  MouseMoved
+//
+//  Original mouse callback retained from the starter code.
+// ============================================================
+void MouseMoved(int x, int y) {
+    glutPostRedisplay();
+}
+
+// ============================================================
+//  MousePressedAndMoved
+//
+//  Original mouse-drag callback retained from the starter code.
+// ============================================================
+void MousePressedAndMoved(int x, int y) {
+    glutPostRedisplay();
+}
+
+// ============================================================
+//  MouseClicked
+//
+//  Original mouse-click callback retained from the starter code.
+// ============================================================
+void MouseClicked(int button, int state, int x, int y) {
+    glutPostRedisplay();
+}
+
+// ============================================================
+//  main
+//
+//  This is where the program starts.
+//  It sets up the window and registers all the callback
+//  functions above so the library knows which function to call
+//  for drawing, key presses, mouse events, and the timer.
+//
+//  The original callback registration structure is retained.
+//  InitRandomizer() is kept and random seeding is added for the
+//  randomly generated city, traffic and passengers.
+// ============================================================
+int main(int argc, char* argv[]) {
+
+    int windowWidth  = 1020;
+    int windowHeight = 840;
+
+    srand((unsigned int)time(NULL));             // ADDED: seed standard C++ random numbers
+    InitRandomizer();                            // original starter-code randomizer
+
+    glutInit(&argc, argv);                       // initialize the graphics library
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);// use double-buffering for smooth animation
+    glutInitWindowPosition(50, 50);              // position of the window on screen
+    glutInitWindowSize(windowWidth, windowHeight);// size of the window in pixels
+    glutCreateWindow("Rush Hour - Department of Computing");
+    glutIgnoreKeyRepeat(1);
+    SetCanvasSize(windowWidth, windowHeight);    // original unchanged canvas function
+
+    loadLeaderboard();                           // ADDED: read saved top-five scores
+
+    // Tell the library which functions to call for each event:
+    glutDisplayFunc(GameDisplay);                // draw the scene
+    glutSpecialFunc(NonPrintableKeys);           // arrow keys, F-keys, etc.
+    glutKeyboardFunc(PrintableKeys);             // letters, numbers, Escape, etc.
+    glutMouseFunc(MouseClicked);                 // mouse button clicks
+    glutPassiveMotionFunc(MouseMoved);           // mouse movement (no button held)
+    glutMotionFunc(MousePressedAndMoved);        // mouse movement (button held down)
+    glutTimerFunc(100, Timer, 0);                // start the timer (fires every 100 ms)
+
+    // Hand control to the library – it will call our functions as needed.
+    // This line never returns.
+    glutMainLoop();
+
+    freeBoard();                                 // ADDED: release dynamic board memory
+    return 0;
+}
+
